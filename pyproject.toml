@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tech-release-studio"
-version = "0.1.0"
-description = "Turn Git changes into technical posts, release notes, and social copy."
+version = "0.2.0"
+description = "Analyze Git changes and generate release-ready content."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
