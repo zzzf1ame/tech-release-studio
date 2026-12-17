@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -6,10 +7,13 @@ from pathlib import Path
 
 from tech_release_studio.core import (
     ChangeSet,
+    bump_version,
     changes_to_dict,
+    detect_current_version,
     generate_article,
     generate_pull_request,
     generate_release_notes,
+    translate_subject,
     write_outputs,
 )
 
@@ -95,6 +99,293 @@ class ChangeSetTests(unittest.TestCase):
             self.assertIn("BREAKING CHANGE:", changes.commit_bodies[0])
             self.assertEqual(changes.insertions, 1)
             self.assertEqual(changes.deletions, 1)
+
+
+class HeuristicClassificationTests(unittest.TestCase):
+    """Non-Conventional-Commit histories must still be classified."""
+
+    def _category(self, message):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=(message,),
+            changed_files=(),
+            diff="",
+        )
+        return changes.parsed_commits[0].category
+
+    def test_chinese_natural_language_is_classified(self):
+        self.assertEqual(self._category("修复浮体检查的罗马数字解析"), "fix")
+        self.assertEqual(self._category("新增 DataCite 兜底通道"), "feat")
+        self.assertEqual(self._category("优化索引构建性能"), "perf")
+        self.assertEqual(self._category("重构配置解析逻辑"), "refactor")
+        self.assertEqual(self._category("补充 README 使用说明"), "docs")
+        self.assertEqual(self._category("增加边界情况测试"), "test")
+        self.assertEqual(self._category("升级构建依赖版本"), "build")
+
+    def test_english_natural_language_is_classified(self):
+        self.assertEqual(self._category("Fix edge cases in floatcheck"), "fix")
+        self.assertEqual(self._category("Add DataCite fallback"), "feat")
+        self.assertEqual(self._category("Optimize index building"), "perf")
+        self.assertEqual(self._category("Polish README wording"), "docs")
+        self.assertEqual(self._category("Update dependencies"), "build")
+
+    def test_earliest_keyword_wins(self):
+        # "Fix" comes first, so this is a fix even though "add" also appears.
+        self.assertEqual(self._category("Fix refcheck bugs and add fallback"), "fix")
+
+    def test_release_prefix_is_stripped_before_classification(self):
+        self.assertEqual(self._category("Release v0.2.0: add texcheck support"), "feat")
+        self.assertEqual(self._category("发布 v0.3.0：修复引用编号错位"), "fix")
+
+    def test_bare_release_marker_is_maintenance(self):
+        self.assertEqual(self._category("Release v0.2.0"), "build")
+        self.assertEqual(self._category("发布 v0.3.0"), "build")
+
+    def test_governed_object_beats_generic_verb(self):
+        self.assertEqual(self._category("增加边界情况测试"), "test")
+        self.assertEqual(self._category("Add boundary case tests"), "test")
+        self.assertEqual(self._category("补充 README 文档"), "docs")
+
+    def test_ci_and_publishing_are_build_category(self):
+        self.assertEqual(self._category("Update CI Python matrix to 3.11-3.13"), "build")
+        self.assertEqual(self._category("Prepare trusted PyPI publishing"), "build")
+        self.assertEqual(self._category("更新流水线配置"), "build")
+
+    def test_unknown_conventional_type_falls_back_to_heuristic(self):
+        self.assertEqual(self._category("wip: 修复浮体检查"), "fix")
+
+    def test_chinese_conventional_prefix_is_understood(self):
+        self.assertEqual(self._category("修复(core): 解析空引用"), "fix")
+        self.assertEqual(self._category("新增：支持 DataCite"), "feat")
+
+    def test_breaking_change_detected_in_natural_language(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("破坏性变更：配置格式调整",),
+            changed_files=(),
+            diff="",
+        )
+        self.assertTrue(changes.parsed_commits[0].breaking)
+        self.assertEqual(changes.suggested_bump, "major")
+
+    def test_incompatible_wording_is_breaking(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("不兼容：移除旧参数",),
+            changed_files=(),
+            diff="",
+        )
+        self.assertTrue(changes.parsed_commits[0].breaking)
+        self.assertEqual(changes.suggested_bump, "major")
+
+    def test_suggested_bump_reflects_classified_commits(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("Polish README", "新增审计子命令"),
+            changed_files=(),
+            diff="",
+        )
+        self.assertEqual(changes.suggested_bump, "minor")
+
+
+class TranslationTests(unittest.TestCase):
+    def test_leading_verb_translated_technical_terms_preserved(self):
+        self.assertEqual(
+            translate_subject("Fix floatcheck Roman numeral parsing", "zh"),
+            "修复 floatcheck Roman numeral parsing",
+        )
+        self.assertEqual(
+            translate_subject("Add DataCite fallback", "zh"),
+            "新增 DataCite fallback",
+        )
+
+    def test_release_prefix_translated(self):
+        self.assertEqual(
+            translate_subject("Release v0.2.0: add texcheck", "zh"),
+            "发布 v0.2.0：新增 texcheck",
+        )
+
+    def test_chinese_subject_left_intact(self):
+        self.assertEqual(
+            translate_subject("修复浮体检查", "zh"),
+            "修复浮体检查",
+        )
+
+    def test_english_output_unchanged(self):
+        self.assertEqual(
+            translate_subject("Add DataCite fallback", "en"),
+            "Add DataCite fallback",
+        )
+
+    def test_chinese_pull_request_uses_chinese_category_headers(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("新增审计子命令", "修复引用编号错位"),
+            changed_files=(),
+            diff="",
+        )
+        pull_request = generate_pull_request(changes, "zh")
+        self.assertIn("### 新功能", pull_request)
+        self.assertIn("### 修复", pull_request)
+        self.assertNotIn("### Features", pull_request)
+
+    def test_chinese_changelog_translates_commit_subjects(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("Add DataCite fallback",),
+            changed_files=(),
+            diff="",
+        )
+        notes = generate_release_notes(changes, "zh", "v0.3.0")
+        self.assertIn("新增 DataCite fallback", notes)
+        self.assertIn("### 新功能", notes)
+
+
+class VersionTests(unittest.TestCase):
+    def test_bump_version_applies_semver(self):
+        self.assertEqual(bump_version("0.2.0", "minor"), "0.3.0")
+        self.assertEqual(bump_version("0.2.0", "major"), "1.0.0")
+        self.assertEqual(bump_version("0.2.0", "patch"), "0.2.1")
+        self.assertEqual(bump_version("v1.4.2", "minor"), "v1.5.0")
+        self.assertIsNone(bump_version("0.2.0", "none"))
+
+    def test_suggested_version_combines_current_version_and_bump(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("新增审计子命令",),
+            changed_files=(),
+            diff="",
+            current_version="0.2.0",
+        )
+        self.assertEqual(changes.suggested_bump, "minor")
+        self.assertEqual(changes.suggested_version, "0.3.0")
+
+    def test_suggested_version_absent_without_current_version(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("新增审计子命令",),
+            changed_files=(),
+            diff="",
+        )
+        self.assertIsNone(changes.suggested_version)
+
+    def test_detect_current_version_reads_pyproject(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "pyproject.toml").write_text(
+                '[project]\nname = "demo"\nversion = "1.2.3"\n', encoding="utf-8"
+            )
+            self.assertEqual(detect_current_version("HEAD", repo=repo), "1.2.3")
+
+    def test_detect_current_version_resolves_dynamic_attr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            package = repo / "demo_pkg"
+            package.mkdir()
+            (package / "__init__.py").write_text(
+                '__version__ = "2.4.6"\n', encoding="utf-8"
+            )
+            (repo / "pyproject.toml").write_text(
+                "[project]\nname = \"demo\"\ndynamic = [\"version\"]\n\n"
+                "[tool.setuptools.dynamic]\n"
+                'version = {attr = "demo_pkg.__version__"}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(detect_current_version("HEAD", repo=repo), "2.4.6")
+
+    def test_version_is_consistent_across_package_metadata(self):
+        import tech_release_studio
+
+        pyproject = (
+            Path(__file__).resolve().parent.parent / "pyproject.toml"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn('version = "', pyproject.split("[tool.setuptools.dynamic]")[0])
+        self.assertIn(
+            'version = {attr = "tech_release_studio.__version__"}', pyproject
+        )
+        self.assertEqual(tech_release_studio.__version__, "0.3.0")
+
+
+class Python39CompatibilityTests(unittest.TestCase):
+    def test_sources_declare_python39_support(self):
+        root = Path(__file__).resolve().parent.parent
+        pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('requires-python = ">=3.9"', pyproject)
+
+    def test_annotations_are_postponed_for_pep604(self):
+        # PEP 604 unions ("str | None") evaluate at runtime on 3.9 and raise
+        # TypeError unless annotations are postponed.
+        root = Path(__file__).resolve().parent.parent
+        for name in ("core.py", "cli.py"):
+            source = (root / "tech_release_studio" / name).read_text(encoding="utf-8")
+            self.assertIn(
+                "from __future__ import annotations",
+                source,
+                f"{name} must postpone annotation evaluation for Python 3.9",
+            )
+
+
+class EnglishPatternCaseTests(unittest.TestCase):
+    """Every English pattern must match regardless of subject capitalization.
+
+    Commit subjects usually start with a capital letter, so a pattern without
+    IGNORECASE would silently never fire.
+    """
+
+    def test_all_english_patterns_are_case_insensitive(self):
+        from tech_release_studio import core
+
+        groups = (
+            core.GOVERNED_OBJECT_RULES,
+            core.EN_KEYWORDS,
+            core.LEADING_VERB_ZH,
+        )
+        for group in groups:
+            for pattern, _ in group:
+                if not pattern.pattern.isascii():
+                    continue
+                self.assertEqual(
+                    pattern.flags & re.IGNORECASE,
+                    re.IGNORECASE,
+                    f"pattern must be case-insensitive: {pattern.pattern}",
+                )
+
+    def test_capitalized_subject_matches_its_lowercase_form(self):
+        """A capitalized subject must behave exactly like its lowercase form."""
+        from tech_release_studio import core
+
+        samples = (
+            "Add DataCite fallback",
+            "Fix edge cases in floatcheck",
+            "Update dependencies",
+            "Polish README wording",
+            "Optimize index building",
+            "Add boundary case tests",
+        )
+        for sample in samples:
+            original = core._heuristic_category(sample)
+            lowered = core._heuristic_category(sample.lower())
+            self.assertEqual(
+                original, lowered, f"case changed the result for {sample!r}"
+            )
+
+    def test_capitalized_subject_is_classified(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("Add DataCite fallback",),
+            changed_files=(),
+            diff="",
+        )
+        self.assertEqual(changes.parsed_commits[0].category, "feat")
 
 
 if __name__ == "__main__":

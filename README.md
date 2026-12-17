@@ -2,12 +2,13 @@
 
 Turn a Git range into a useful, structured release kit — not just a list of commit messages.
 
-Tech Release Studio runs locally, reads your Git history and diff, and creates release notes, a PR description, a technical article, social copy, and machine-readable JSON. It uses Conventional Commits to group changes and suggest a semantic version bump. No AI API key or third-party Python dependency is required.
+Tech Release Studio runs locally, reads your Git history and diff, and creates release notes, a PR description, a technical article, social copy, and machine-readable JSON. It classifies changes by Conventional Commits **or by plain-language reading** — so Chinese commit messages work as well as `feat:`-prefixed ones — and suggests a semantic version bump. No AI API key or third-party Python dependency is required.
 
 ## What it does
 
-- **Analyze before writing:** inspect commit categories, changed-file groups, line counts, likely breaking changes, and suggested SemVer bump.
+- **Analyze before writing:** inspect commit categories, changed-file groups, line counts, likely breaking changes, and suggested SemVer bump with the implied target version.
 - **Create a release kit:** generate categorized changelog notes, engineering impact, a release checklist, PR copy, and social copy in Chinese or English.
+- **Understand real commit messages:** Conventional Commits, Chinese conventional commits (`修复(core): ...`), and plain-language subjects (`Fix edge cases in floatcheck`, `修复浮体检查的罗马数字解析`) are all classified.
 - **Automate downstream work:** emit `release.json` for scripts, dashboards, or CI workflows.
 - **Keep it local:** works with your existing Git repository; source code and diffs are not uploaded.
 
@@ -19,7 +20,7 @@ Requires Python 3.9+ and Git.
 pip install tech-release-studio
 ```
 
-The package is published to PyPI when a GitHub Release is published. For the first release, configure PyPI Trusted Publishing for this repository with workflow `.github/workflows/publish-pypi.yml` and environment `pypi`, then publish GitHub Release `v0.2.0`.
+The package is published to PyPI when a GitHub Release is published. Configure PyPI Trusted Publishing for this repository with workflow `.github/workflows/publish-pypi.yml` and environment `pypi`, then publish a GitHub Release to trigger the upload.
 
 Or install the latest checkout:
 
@@ -56,7 +57,7 @@ trs generate \
   --base origin/main \
   --head HEAD \
   --language zh \
-  --version v1.3.0 \
+  --release-version v1.3.0 \
   --out dist
 ```
 
@@ -72,11 +73,31 @@ Generated files:
 
 Use `--repo /path/to/checkout` to analyze a repository other than the current directory. Supported languages are `zh` and `en`.
 
-## Commit conventions
+## How commits are classified
 
-Conventional Commit prefixes are grouped into Features (`feat`), Fixes (`fix`), Performance (`perf`), Documentation (`docs`), and Maintenance. A `!` suffix or `BREAKING CHANGE:` footer marks a breaking change.
+Classification runs in three passes, stopping at the first that succeeds:
 
-The suggested version bump follows SemVer precedence: breaking change → `major`, feature → `minor`, fix/performance → `patch`, otherwise → `none`. This is a recommendation based on commit messages, not a substitute for maintainer review.
+1. **Conventional Commits** — `feat(scope): ...`, `fix: ...`, `refactor!: ...`.
+2. **Chinese conventional commits** — `修复(core): ...`, `新增：...`.
+3. **Plain-language heuristics** — keyword matching over the subject.
+
+For plain-language subjects, the **earliest matching keyword wins**, because the leading verb usually carries the main intent: *"Fix refcheck bugs and add a fallback"* is a fix, not a feature. When a generic verb governs a specific object, the object decides: *"增加边界情况测试"* is work on **tests**, not a new feature.
+
+A leading `Release vX.Y.Z:` / `发布 vX.Y.Z：` marker is stripped first, so the remainder decides the category — *"Release v0.2.0: add texcheck support"* is a feature.
+
+A commit is treated as **breaking** when it carries a `!` marker, a `BREAKING CHANGE:` footer, or natural-language wording such as `破坏性变更` / `不兼容` / `breaking change`.
+
+### Version suggestion
+
+The suggested bump follows SemVer precedence: breaking change → `major`, feature → `minor`, fix/performance → `patch`, otherwise → `none`. When the current version is known, the implied target version is reported as well (`0.2.0` → `0.3.0`).
+
+The current version is auto-detected from the repository's `pyproject.toml` (static `version = "..."` or dynamic `version = {attr = "..."}`) and falls back to the closest Git tag. Override it with `--current-version`.
+
+This is a recommendation based on commit messages, not a substitute for maintainer review.
+
+## Chinese output
+
+In `--language zh` mode the section headers are translated and the **leading verb** of each subject is translated as well (`Add X` → `新增 X`, `Fix X` → `修复 X`). The technical remainder is preserved verbatim so identifiers, file names and version strings stay searchable — a commit is never machine-paraphrased into something it did not say.
 
 ## Development
 

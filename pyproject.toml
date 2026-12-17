@@ -4,14 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tech-release-studio"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Analyze Git changes and generate release-ready content."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Version Control :: Git",
+]
 
 [project.scripts]
 trs = "tech_release_studio.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "tech_release_studio.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["tech_release_studio*"]
