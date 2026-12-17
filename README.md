@@ -19,6 +19,8 @@ Requires Python 3.9+ and Git.
 pip install tech-release-studio
 ```
 
+The package is published to PyPI when a GitHub Release is published. For the first release, configure PyPI Trusted Publishing for this repository with workflow `.github/workflows/publish-pypi.yml` and environment `pypi`, then publish GitHub Release `v0.2.0`.
+
 Or install the latest checkout:
 
 ```bash
