@@ -1,5 +1,10 @@
 # Tech Release Studio
 
+[![CI](https://github.com/zzzf1ame/tech-release-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/zzzf1ame/tech-release-studio/actions/workflows/ci.yml)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/zzzf1ame/tech-release-studio)](https://github.com/zzzf1ame/tech-release-studio/releases)
+
 Turn a Git range into a useful, structured release kit — not just a list of commit messages.
 
 Tech Release Studio runs locally, reads your Git history and diff, and creates release notes, a PR description, a technical article, social copy, and machine-readable JSON. It classifies changes by Conventional Commits **or by plain-language reading** — so Chinese commit messages work as well as `feat:`-prefixed ones — and suggests a semantic version bump. No AI API key or third-party Python dependency is required.
@@ -42,6 +47,18 @@ Inspect changes without creating files:
 
 ```bash
 trs analyze --base origin/main --head HEAD
+```
+
+Example output:
+
+```text
+2983ae3..HEAD: 11 files, 6 commits, +1585/-2 lines; suggested bump: minor; target version: 0.4.0
+- [ci] grant contents:read at job level so checkout can read the private repo
+- [ci] publish both wheel and sdist, drop deprecated license metadata
+- [feat] classify non-Conventional commits, fix 3.9 support and version drift
+- [ci] prepare trusted PyPI publishing
+- [feat] expand release analysis and artifacts
+- [feat] add initial release kit generator
 ```
 
 Get machine-readable output:

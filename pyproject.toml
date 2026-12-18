@@ -9,6 +9,18 @@ description = "Analyze Git changes and generate release-ready content."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
+authors = [
+    { name = "Dongfang Hong", email = "38222540@qq.com" },
+]
+keywords = [
+    "git",
+    "changelog",
+    "release-notes",
+    "semver",
+    "conventional-commits",
+    "cli",
+    "developer-tools",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -21,6 +33,12 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Version Control :: Git",
 ]
+
+[project.urls]
+Homepage = "https://github.com/zzzf1ame/tech-release-studio"
+Repository = "https://github.com/zzzf1ame/tech-release-studio"
+Issues = "https://github.com/zzzf1ame/tech-release-studio/issues"
+Changelog = "https://github.com/zzzf1ame/tech-release-studio/blob/main/CHANGELOG.md"
 
 [project.scripts]
 trs = "tech_release_studio.cli:main"
