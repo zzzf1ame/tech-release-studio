@@ -1,5 +1,6 @@
 # Tech Release Studio
 
+[![PyPI](https://img.shields.io/pypi/v/tech-release-studio)](https://pypi.org/project/tech-release-studio/)
 [![CI](https://github.com/zzzf1ame/tech-release-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/zzzf1ame/tech-release-studio/actions/workflows/ci.yml)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
