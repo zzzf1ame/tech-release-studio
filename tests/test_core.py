@@ -147,6 +147,15 @@ class HeuristicClassificationTests(unittest.TestCase):
         self.assertEqual(self._category("Add boundary case tests"), "test")
         self.assertEqual(self._category("补充 README 文档"), "docs")
 
+    def test_governed_object_reaches_across_a_longer_phrase(self):
+        # "增加" 距 "测试" 隔了 7 个字，窄窗口会漏判成 feat
+        self.assertEqual(self._category("增加折扣计算的单元测试用例"), "test")
+        self.assertEqual(self._category("新增积分计算的边界测试用例"), "test")
+        self.assertEqual(self._category("补充接口调用说明文档"), "docs")
+        # 放宽窗口不得误伤普通新功能
+        self.assertEqual(self._category("新增购物车折扣计算功能"), "feat")
+        self.assertEqual(self._category("新增批量预留库存接口"), "feat")
+
     def test_ci_and_publishing_are_build_category(self):
         self.assertEqual(self._category("Update CI Python matrix to 3.11-3.13"), "build")
         self.assertEqual(self._category("Prepare trusted PyPI publishing"), "build")
@@ -245,6 +254,20 @@ class TranslationTests(unittest.TestCase):
         notes = generate_release_notes(changes, "zh", "v0.3.0")
         self.assertIn("新增 DataCite fallback", notes)
         self.assertIn("### 新功能", notes)
+
+    def test_test_commits_get_their_own_changelog_section(self):
+        changes = ChangeSet(
+            base="a",
+            head="b",
+            commits=("增加折扣计算的单元测试用例", "新增购物车折扣计算功能"),
+            changed_files=(),
+            diff="",
+        )
+        notes = generate_release_notes(changes, "zh", "v0.5.0")
+        self.assertIn("### 测试", notes)
+        self.assertIn("### 新功能", notes)
+        # a test commit must not be filed under maintenance
+        self.assertNotIn("### 维护", notes)
 
 
 class VersionTests(unittest.TestCase):

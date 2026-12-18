@@ -86,7 +86,7 @@ COMMIT_CATEGORIES = {
     "perf": "Performance",
     "refactor": "Maintenance",
     "docs": "Documentation",
-    "test": "Maintenance",
+    "test": "Tests",
     "build": "Maintenance",
     "ci": "Maintenance",
     "chore": "Maintenance",
@@ -114,10 +114,10 @@ BREAKING_MARKERS = re.compile(
 # specific object: "增加边界情况测试" is work on *tests*, not a new feature.
 # These are checked before the general earliest-keyword scan.
 GOVERNED_OBJECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?:增加|新增|添加|补充|追加|完善).{0,6}(?:测试|用例)"), "test"),
-    (re.compile(r"(?:增加|新增|添加|补充|追加|完善).{0,6}(?:文档|说明)"), "docs"),
-    (re.compile(r"(?:增加|新增|添加|更新|升级).{0,6}(?:依赖)"), "build"),
-    (re.compile(r"(?:优化|提升|改进|加速).{0,6}(?:性能|速度)"), "perf"),
+    (re.compile(r"(?:增加|新增|添加|补充|追加|完善).{0,12}(?:测试|用例)"), "test"),
+    (re.compile(r"(?:增加|新增|添加|补充|追加|完善).{0,12}(?:文档|说明)"), "docs"),
+    (re.compile(r"(?:增加|新增|添加|更新|升级).{0,12}(?:依赖)"), "build"),
+    (re.compile(r"(?:优化|提升|改进|加速).{0,12}(?:性能|速度)"), "perf"),
     (re.compile(r"(?:修复|修正|解决|排查).{0,8}(?:错误|问题|缺陷|bug)", re.I), "fix"),
     (re.compile(r"\b(?:add|added|adding|introduce|introducing)\b.{0,30}\btests?\b", re.I), "test"),
     (re.compile(r"\b(?:add|added|adding)\b.{0,30}\bdocs?\b", re.I), "docs"),
@@ -253,6 +253,7 @@ CATEGORY_LABELS_ZH = {
     "Performance": "性能优化",
     "Breaking Changes": "破坏性变更",
     "Documentation": "文档",
+    "Tests": "测试",
     "Maintenance": "维护",
     "Other Changes": "其他变更",
 }
@@ -263,6 +264,7 @@ CATEGORY_LABELS_EN = {
     "Performance": "Performance",
     "Breaking Changes": "Breaking Changes",
     "Documentation": "Documentation",
+    "Tests": "Tests",
     "Maintenance": "Maintenance",
     "Other Changes": "Other Changes",
 }
