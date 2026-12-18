@@ -15,7 +15,13 @@ jobs:
       name: pypi
       url: https://pypi.org/p/tech-release-studio
     permissions:
+      # Both scopes are required: id-token for the Trusted Publishing
+      # exchange, contents so actions/checkout can read this repository. A
+      # job-level permissions block replaces the top-level one entirely, so
+      # any scope left out here becomes "none" -- and checkout then fails on
+      # a private repository with a misleading "Repository not found".
       id-token: write
+      contents: read
     steps:
       - name: Check out source
         uses: actions/checkout@v4
