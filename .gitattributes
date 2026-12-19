@@ -1,0 +1,16 @@
+# Keep line endings stable across platforms.
+#
+# Without this, a Windows checkout with core.autocrlf=true rewrites the
+# working tree to CRLF, and a commit made from it stores CRLF in the blob.
+# The published sdist then differs from the repository bytes for reasons
+# that have nothing to do with the code.
+* text=auto eol=lf
+
+# Binary files must never be touched.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.whl binary
+*.gz binary

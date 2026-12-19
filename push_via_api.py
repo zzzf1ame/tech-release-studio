@@ -109,6 +109,9 @@ def main():
                 print(f"    删除 {path}")
                 continue
             content = open(os.path.join(WORKDIR, path), "rb").read()
+            # 仓库统一用 LF（见 .gitattributes）。Windows 上 checkout 会把
+            # 工作树改成 CRLF，直接把磁盘字节传上去会把 CRLF 写进 blob。
+            content = content.replace(b"\r\n", b"\n")
             st, blob = api(
                 "POST",
                 f"/repos/{REPO}/git/blobs",
