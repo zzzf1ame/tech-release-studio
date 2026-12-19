@@ -1,141 +1,116 @@
 #!/usr/bin/env bash
-# 发布 tech-release-studio 到 PyPI 的最后一步收尾脚本
+# 发布 tech-release-studio 到 PyPI 的收尾脚本
 #
-# 前置条件（本次已完成）：
-#   - GitHub Release v0.3.0 已发布
+# 前置条件（均已完成）：
 #   - GitHub environment "pypi" 已创建
 #   - workflow 的 job 级 permissions 含 contents: read + id-token: write
-#   - tag v0.3.0 指向含修复的 commit 546b1caa
-#   - PyPI 账号 zzzf1ame 已注册（密码见对话记录，未落盘）
-#   - PyPI 邮箱 38222540@qq.com 已验证
-#   - PyPI pending publisher 已配置：
+#   - PyPI 账号 zzzf1ame 已注册，邮箱 38222540@qq.com 已验证
+#   - PyPI Trusted Publishing 已配置（五项须完全一致）：
 #       项目名 tech-release-studio / owner zzzf1ame
 #       仓库 tech-release-studio / workflow publish-pypi.yml / environment pypi
 #
-# 用法：bash finish_pypi_publish.sh
+# 用法：
+#   bash finish_pypi_publish.sh <tag> <release-notes-file>
+# 例如：
+#   bash finish_pypi_publish.sh v0.3.2 RELEASE_NOTES_v0.3.2.md
+#
+# 注意：本机 git push 会报 "Recv failure: Connection was reset"，传输层
+# 与 github.com 的 TLS 握手过不去，所以推送、tag、release 全部走 GitHub
+# API（push_via_api.py / tag_via_api.py / release_via_api.py）。
+#
+# 历史版本：
+#   v0.3.0 — 2026-12-18 发布
+#   v0.3.1 — 2026-12-19 发布
 set -euo pipefail
 
 REPO="zzzf1ame/tech-release-studio"
-TAG="v0.3.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export RELEASE_NOTES_PATH="$SCRIPT_DIR/RELEASE_NOTES_v0.3.0.md"
-export GITHUB_TOKEN
-GITHUB_TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | grep '^password=' | cut -d= -f2-)
 
-TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | grep '^password=' | cut -d= -f2-)
+TAG="${1:-}"
+NOTES="${2:-}"
+if [ -z "$TAG" ] || [ -z "$NOTES" ]; then
+  echo "用法: bash finish_pypi_publish.sh <tag> <release-notes-file>" >&2
+  echo "例如: bash finish_pypi_publish.sh v0.3.2 RELEASE_NOTES_v0.3.2.md" >&2
+  exit 2
+fi
+if [ ! -f "$NOTES" ]; then
+  echo "ERROR: 找不到 release notes 文件: $NOTES" >&2
+  exit 1
+fi
+
+# 版本号从包本身读取，不靠手写，避免 pyproject / __init__ / tag 三处不一致
+VERSION=$(python -c "import sys; sys.path.insert(0,'$SCRIPT_DIR'); import tech_release_studio; print(tech_release_studio.__version__)")
+EXPECTED_TAG="v$VERSION"
+if [ "$TAG" != "$EXPECTED_TAG" ]; then
+  echo "ERROR: tag $TAG 与包版本 $VERSION 不符（应为 $EXPECTED_TAG）" >&2
+  echo "       改版本请改 tech_release_studio/__init__.py，再同步 CHANGELOG.md" >&2
+  exit 1
+fi
+
+TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | grep '^password=' | cut -d= -f2- || true)
 if [ -z "$TOKEN" ]; then
   echo "ERROR: 取不到 GitHub token" >&2
   exit 1
 fi
+export GITHUB_TOKEN="$TOKEN"
 
-echo "=== 1. 确认 PyPI 上还没有这个版本 ==="
-if curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 | grep -q '"version"'; then
-  echo "PyPI 上已存在 tech-release-studio，检查是否已发布 v0.3.0"
-  curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 \
-    | python -c "import json,sys; d=json.load(sys.stdin); print('latest:', d['info']['version'])"
-else
-  echo "PyPI 上还没有 tech-release-studio（符合预期，pending publisher 会自动创建）"
-fi
-
-echo
-echo "=== 2. 触发发布 workflow ==="
-# workflow 只监听 release 事件，所以删掉旧 Release 再重建是最可靠的触发方式。
-REL_ID=$(curl -s -H "Authorization: Bearer $TOKEN" \
-  "https://api.github.com/repos/$REPO/releases/tags/$TAG" --max-time 30 \
-  | python -c "import json,sys; print(json.load(sys.stdin).get('id',''))")
-
-if [ -n "$REL_ID" ]; then
-  echo "删除已存在的 Release（id=$REL_ID），随后重建以触发 workflow"
-  curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $TOKEN" \
-    "https://api.github.com/repos/$REPO/releases/$REL_ID" --max-time 30
-fi
-
-python - <<'PY'
-import json, os, urllib.request
-
-repo = "zzzf1ame/tech-release-studio"
-token = os.environ["GITHUB_TOKEN"]
-
-notes_path = os.environ.get("RELEASE_NOTES_PATH") or os.path.join(
-    os.getcwd(), "RELEASE_NOTES_v0.3.0.md"
-)
-notes = open(notes_path, encoding="utf-8").read()
-payload = {
-    "tag_name": "v0.3.0",
-    "target_commitish": "main",
-    "name": "v0.3.0",
-    "body": notes,
-    "draft": False,
-    "prerelease": False,
-    "generate_release_notes": False,
-}
-
-req = urllib.request.Request(
-    f"https://api.github.com/repos/{repo}/releases",
-    data=json.dumps(payload).encode(),
-    method="POST",
-)
-req.add_header("Authorization", f"Bearer {token}")
-req.add_header("Accept", "application/vnd.github+json")
-req.add_header("Content-Type", "application/json")
-with urllib.request.urlopen(req, timeout=60) as r:
-    d = json.loads(r.read().decode())
-print("Release created:", d.get("html_url"))
-PY
-
-echo
-echo "=== 3. 等待 workflow 完成 ==="
-sleep 20
-RUN_ID=$(curl -s -H "Authorization: Bearer $TOKEN" \
-  "https://api.github.com/repos/$REPO/actions/runs?per_page=5" --max-time 30 \
-  | python -c "
+echo "=== 1. 确认 PyPI 上的现状 ==="
+curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 | python -c "
 import json,sys
-runs=json.load(sys.stdin).get('workflow_runs',[])
-r=[x for x in runs if x['event']=='release']
-print(r[0]['id'] if r else '')
-")
-
-if [ -z "$RUN_ID" ]; then
-  echo "没找到 workflow 运行，稍后手动查" >&2
-  exit 1
-fi
-
-for i in $(seq 1 25); do
-  STATUS=$(curl -s -H "Authorization: Bearer $TOKEN" \
-    "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID" --max-time 30 \
-    | python -c "import json,sys; d=json.load(sys.stdin); print(d.get('status'), d.get('conclusion'))")
-  echo "[$i] $STATUS"
-  case "$STATUS" in
-    completed*) break ;;
-  esac
-  sleep 12
-done
-
-echo
-echo "=== 4. 验证 PyPI 上的发布结果 ==="
-sleep 10
-if curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 | grep -q '"version"'; then
-  curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 | python -c "
-import json,sys
-d = json.load(sys.stdin)
-print('PyPI 项目:', d['info']['name'])
-print('最新版本:', d['info']['version'])
-print('发布文件:')
-for u in d.get('urls', []):
-    print('  -', u['filename'], u['packagetype'])
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print('  PyPI 上还没有这个项目')
+    raise SystemExit(0)
+print('  PyPI 最新版本:', d['info']['version'])
+print('  已有版本:', ', '.join(d.get('releases',{}).keys()) or '(无)')
 "
-  echo
-  echo "=== 5. 干净环境安装验证 ==="
-  python -m venv /tmp/trs_verify 2>/dev/null || true
-  /tmp/trs_verify/Scripts/python.exe -m pip install --quiet \
-    "tech-release-studio==0.3.0" 2>&1 | tail -2 || true
-  /tmp/trs_verify/Scripts/python.exe -m tech_release_studio --version || true
-  rm -rf /tmp/trs_verify
-  echo
-  echo "DONE: PyPI 发布成功"
+
+echo
+echo "=== 2. 推送 main 上的提交 ==="
+cd "$SCRIPT_DIR"
+if [ -n "$(git rev-list --reverse origin/main..HEAD 2>/dev/null)" ]; then
+  python push_via_api.py
 else
-  echo "PyPI 上还没找到 tech-release-studio"
-  echo "若 workflow 报 invalid-publisher，检查 PyPI pending publisher 的五项是否完全一致："
-  echo "  项目名 tech-release-studio / owner zzzf1ame / 仓库 tech-release-studio"
-  echo "  workflow 文件名 publish-pypi.yml / environment pypi"
+  echo "  main 与远端一致，无需推送"
+fi
+
+echo
+echo "=== 3. 打 tag $TAG ==="
+python tag_via_api.py "$TAG"
+
+echo
+echo "=== 4. 创建 Release 并触发发布 workflow ==="
+python release_via_api.py "$TAG" "$NOTES"
+
+echo
+echo "=== 5. 验证 PyPI 上的发布结果 ==="
+sleep 10
+if curl -s "https://pypi.org/pypi/tech-release-studio/json" --max-time 30 \
+    | python -c "
+import json,sys
+d=json.load(sys.stdin)
+v=d['info']['version']
+print('  PyPI 最新版本:', v)
+print('  发布文件:')
+for u in d.get('urls',[]):
+    print('    -', u['filename'], u['packagetype'])
+sys.exit(0 if v=='$VERSION' else 1)
+"; then
+  echo
+  echo "=== 6. 干净环境安装验证 ==="
+  VENV="/tmp/trs_verify_${VERSION}"
+  rm -rf "$VENV"
+  python -m venv "$VENV" 2>/dev/null || true
+  "$VENV/Scripts/python.exe" -m pip install --quiet "tech-release-studio==$VERSION" 2>&1 | tail -2 || true
+  "$VENV/Scripts/python.exe" -m tech_release_studio --version || true
+  rm -rf "$VENV"
+  echo
+  echo "DONE: tech-release-studio $VERSION 已发布到 PyPI"
+else
+  echo "ERROR: PyPI 上还没找到 $VERSION" >&2
+  echo "若 workflow 报 invalid-publisher，检查 PyPI publisher 五项是否完全一致：" >&2
+  echo "  项目名 tech-release-studio / owner zzzf1ame / 仓库 tech-release-studio" >&2
+  echo "  workflow 文件名 publish-pypi.yml / environment pypi" >&2
+  exit 1
 fi
