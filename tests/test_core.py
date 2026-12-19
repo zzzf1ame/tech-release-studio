@@ -334,7 +334,7 @@ class VersionTests(unittest.TestCase):
         self.assertIn(
             'version = {attr = "tech_release_studio.__version__"}', pyproject
         )
-        self.assertEqual(tech_release_studio.__version__, "0.3.0")
+        self.assertEqual(tech_release_studio.__version__, "0.3.1")
 
 
 class Python39CompatibilityTests(unittest.TestCase):

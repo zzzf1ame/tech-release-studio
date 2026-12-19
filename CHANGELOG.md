@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Widen the governed-object window from six to twelve characters, so a verb and its object are still paired when a qualifier sits between them: `增加折扣计算的单元测试用例` is classified as a test change instead of a feature.
+- Give test-only commits their own changelog section instead of filing them under maintenance work, matching how documentation changes are already handled.
+
 ## 0.3.0
 
 - Classify commits that do not follow Conventional Commits: Chinese conventional commits (`修复(core): ...`) and plain-language subjects (`Fix edge cases in floatcheck`, `修复浮体检查的罗马数字解析`) are now categorized instead of falling into "Other Changes".
