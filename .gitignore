@@ -10,3 +10,6 @@ build/
 
 # Demo output
 demo-output/
+
+# Clean venv used by verify_published.py
+.vfy/
