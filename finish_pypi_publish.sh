@@ -71,6 +71,8 @@ echo "=== 2. 推送 main 上的提交 ==="
 cd "$SCRIPT_DIR"
 if [ -n "$(git rev-list --reverse origin/main..HEAD 2>/dev/null)" ]; then
   python push_via_api.py
+  # API 重建的提交本地/远端 SHA 不同，推完必须归位，否则下一轮会重复推送
+  python push_via_api.py --realign-only
 else
   echo "  main 与远端一致，无需推送"
 fi

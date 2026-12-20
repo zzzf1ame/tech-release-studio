@@ -6,6 +6,7 @@
 
 用法：
     python push_via_api.py [--dry-run]
+    python push_via_api.py --realign-only    # 只把本地 main 对齐到远端
 """
 import base64
 import json
@@ -68,6 +69,11 @@ def git(*args):
 def main():
     dry_run = "--dry-run" in sys.argv
 
+    # 先同步 origin/main，否则 rev-list 会把已经推上去的提交也算成"待推送"。
+    # fetch 失败不致命——下面的 API 路径不依赖本地 origin/main。
+    subprocess.run(["git", "fetch", "origin", "main"], cwd=WORKDIR,
+                   capture_output=True, text=True)
+
     # 待推送的本地提交（从 origin/main 之后开始，最旧在前）
     revs = git("rev-list", "--reverse", "origin/main..HEAD").splitlines()
     if not revs:
@@ -82,11 +88,18 @@ def main():
     # 刚推送上去的那个 SHA，否则下一轮的 GET /git/commits/<local-sha> 会 404。
     sha_map = {}
 
-    for sha in revs:
+    for index, sha in enumerate(revs):
         subject = git("log", "-1", "--pretty=%s", sha)
         message = git("log", "-1", "--pretty=%B", sha)
         parent_of = git("rev-parse", f"{sha}~1")
-        parent_of_remote = sha_map.get(parent_of, parent_of)
+
+        if index == 0:
+            # 第一个提交的基准直接取远端 main：走 API 重建的提交，本地 SHA
+            # 和远端 SHA 不同（同一棵树、不同对象），拿本地父提交的 SHA 去
+            # 查远端会 404。远端 main 就是它本地父提交的对应物。
+            parent_of_remote = parent_sha
+        else:
+            parent_of_remote = sha_map.get(parent_of, parent_of)
 
         # 基准 tree 取自父提交：父提交要么已在远端，要么是本轮刚推送的提交
         st, parent_commit = api("GET", f"/repos/{REPO}/git/commits/{parent_of_remote}")
@@ -163,5 +176,40 @@ def main():
     return 0
 
 
+def realign():
+    """把本地 main 对齐到远端 main。
+
+    走 API 重建的提交，本地与远端是**不同的 git 对象**（内容相同、SHA 不同）。
+    不对齐的话，下一轮 `rev-list origin/main..HEAD` 会把已经推上去的提交
+    再算一遍，导致重复推送。
+
+    只有在两边的 tree 完全一致时才 reset，保证工作区内容不丢。
+    """
+    subprocess.run(["git", "fetch", "origin", "main"], cwd=WORKDIR,
+                   capture_output=True, text=True)
+    try:
+        local_tree = git("rev-parse", "HEAD^{tree}")
+        remote_tree = git("rev-parse", "origin/main^{tree}")
+    except subprocess.CalledProcessError:
+        print("realign：取不到 tree，跳过")
+        return 1
+    if local_tree != remote_tree:
+        print(f"realign：本地与远端内容不一致，跳过\n"
+              f"  local  tree {local_tree[:8]}\n"
+              f"  remote tree {remote_tree[:8]}")
+        return 1
+    head = git("rev-parse", "HEAD")
+    remote = git("rev-parse", "origin/main")
+    if head == remote:
+        print("realign：本地已与远端一致")
+        return 0
+    subprocess.run(["git", "reset", "--hard", "origin/main"], cwd=WORKDIR,
+                   check=True, capture_output=True, text=True)
+    print(f"realign：本地 main {head[:8]} -> {remote[:8]}（内容一致，仅 SHA 归位）")
+    return 0
+
+
 if __name__ == "__main__":
+    if "--realign-only" in sys.argv:
+        sys.exit(realign())
     sys.exit(main())
