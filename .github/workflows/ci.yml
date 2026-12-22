@@ -15,7 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        # The package declares requires-python >=3.9 and ships 3.9/3.10
+        # classifiers, so the floor of that range has to be tested too --
+        # otherwise a 3.11-only construct can be published while the metadata
+        # still promises 3.9 works.
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Check out source
         uses: actions/checkout@v4

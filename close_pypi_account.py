@@ -188,16 +188,37 @@ def report_account(sess: PyPISession) -> None:
     r = sess.get("/manage/account/")
     plain = strip_html(r.text)
     print("=== account ===")
-    low = plain.lower()
-    if "unverified" in low:
-        idx = low.find("unverified")
-        print("  email  :", plain[max(0, idx - 120):idx + 120].strip())
-    elif "verified" in low:
-        idx = low.find("verified")
-        print("  email  :", plain[max(0, idx - 120):idx + 120].strip())
+
+    # The account page lists every address on the account in a table; the
+    # status cell carries a "Verified" / "Unverified" badge, and the primary
+    # address is flagged separately.  Read the table rather than guessing
+    # from prose, because the page also mentions both words in the help text.
+    rows = re.findall(r"<tr.*?</tr>", r.text, flags=re.S | re.I)
+    for row in rows:
+        cells = [
+            strip_html(c).strip()
+            for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.S | re.I)
+        ]
+        cells = [c for c in cells if c]
+        if not cells:
+            continue
+        joined = " | ".join(cells)
+        if "@" not in joined:
+            continue
+        status = "verified" if "Unverified" not in joined else "UNVERIFIED"
+        if "Unverified" in joined:
+            status = "UNVERIFIED"
+        print(f"  {cells[0]:32} {status}")
+
+    # The banner on the manage pages is the authoritative summary.
+    if "Verify your primary email address" in plain:
+        print("  email  : PRIMARY EMAIL IS NOT VERIFIED")
+    elif "has_primary_verified_email" in plain:
+        print("  email  : (primary email status not shown in the page body)")
     else:
-        print("  email  : (no verification marker found on the page)")
-    print("  2FA    :", "enabled" if "two-factor" in low or "2fa" in low else "not detected")
+        print("  email  : no unverified-email banner -> primary email looks verified")
+
+    print("  2FA    :", "enabled" if "two-factor" in plain.lower() or "2fa" in plain.lower() else "not detected")
     m = re.search(r"([\w.+-]+@[\w-]+\.[\w.-]+)", plain)
     if m:
         print("  address:", m.group(1))
@@ -209,28 +230,42 @@ def report_publishers(sess: PyPISession) -> None:
     print()
     print("=== trusted publishers ===")
 
-    for marker in ("Pending publishers", "Your publishers", "Your pending publishers"):
+    # The account-level page renders two lists under the headings below.
+    # "Projects with active publishers" lists the registered publishers,
+    # "Pending publishers" lists the ones registered for a project that does
+    # not exist yet.  A publisher that has been used successfully shows up
+    # under the first heading.
+    for marker in ("Projects with active publishers", "Pending publishers"):
         idx = plain.find(marker)
         if idx < 0:
             continue
         segment = plain[idx:idx + 900]
         print(f"  -- {marker} --")
+        rows = []
         for row in re.findall(r"<tr.*?</tr>", r.text, flags=re.S | re.I):
-            cells = [strip_html(c).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.S | re.I)]
+            cells = [
+                strip_html(c).strip()
+                for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.S | re.I)
+            ]
             cells = [c for c in cells if c]
-            if len(cells) >= 4:
-                print("    ", " | ".join(cells[:5]))
-        if "no pending" in segment.lower() or "you have no" in segment.lower():
-            print("     (none)")
-        break
+            if len(cells) >= 2:
+                rows.append(cells)
+        for cells in rows:
+            print("    ", " | ".join(cells[:4]))
+        if not rows:
+            if "no pending publishers are currently configured" in segment.lower():
+                print("     (none)")
+            elif "no publishers are currently configured" in segment.lower():
+                print("     (none)")
+        print()
 
-    # The five fields of every registered publisher, read off the add form.
+    # The five fields of the add-publisher form, read off the form itself.
     fields = form_fields(r.text)
     if fields:
         print("  add-publisher form fields:")
-        for key in ("project_name", "owner", "repository", "workflow", "environment"):
+        for key in ("project_name", "owner", "repository", "workflow_filename", "environment"):
             if key in fields:
-                print(f"     {key:12} = {fields[key]!r}")
+                print(f"     {key:16} = {fields[key]!r}")
 
     print("  expected:", ", ".join(f"{k}={v}" for k, v in EXPECTED_PUBLISHER.items()))
 
@@ -259,34 +294,64 @@ def report_tokens(sess: PyPISession) -> None:
 
 
 def rotate_password(sess: PyPISession, new_password: str) -> bool:
+    """Change the account password.
+
+    The field names below are not guesses -- they come from Warehouse's
+    ``ChangePasswordForm`` (``warehouse/manage/forms.py``):
+
+        __params__ = ["password", "new_password", "password_confirm"]
+
+    so the POST body must use exactly those three names.  Posting
+    ``current_password`` / ``new_password_1`` / ``new_password_2`` (the names
+    Django uses) silently binds nothing, the form re-renders with "This field
+    is required", and the password is never changed.
+
+    PyPI also rejects the new password if zxcvbn rates it below strength 2,
+    if it contains the account's username / e-mail / full name, or if it shows
+    up in a breach corpus -- so this needs a genuinely fresh password.
+    """
     r = sess.get("/manage/account/")
-    action = form_action(r.text, 'name="current_password"') or "/manage/account/"
-    fields = form_fields(r.text, action)
+    token = csrf_of(r.text) or ""
     payload = {
-        "csrf_token": csrf_of(r.text) or "",
-        "current_password": sess.password,
-        "new_password_1": new_password,
-        "new_password_2": new_password,
-        "submit": "Update password",
+        "csrf_token": token,
+        # The current password proves the session is really the account owner.
+        "password": sess.password,
+        "new_password": new_password,
+        "password_confirm": new_password,
     }
-    payload.update({k: v for k, v in fields.items() if k.startswith("csrf")})
     r = sess.s.post(
-        f"{BASE}{action}" if action.startswith("/") else action,
+        f"{BASE}/manage/account/",
         data=payload,
         headers={"Referer": f"{BASE}/manage/account/"},
         timeout=30,
         allow_redirects=False,
     )
-    body = strip_html(r.text).lower()
-    ok = r.status_code in (200, 302, 303) and "error" not in body[:600]
+    body = strip_html(r.text)
     print(f"  password change -> HTTP {r.status_code}")
-    if not ok:
-        for kw in ("error", "invalid", "incorrect", "required", "must "):
-            i = body.find(kw)
+
+    # A successful change redirects (303) back to the account page; a rejected
+    # one re-renders the form (200) with the reason spelled out.
+    if r.status_code in (302, 303):
+        print("   password changed")
+        return True
+
+    errors = re.findall(r'<p class="form-error"[^>]*>(.*?)</p>', r.text, flags=re.S)
+    if not errors:
+        errors = re.findall(r"class=\"form-error[^\"]*\"[^>]*>(.*?)</", r.text, flags=re.S)
+    if errors:
+        for err in errors[:4]:
+            print("   ", strip_html(err).strip())
+    else:
+        low = body.lower()
+        for kw in ("too easily guessed", "must ", "incorrect", "required", "error"):
+            i = low.find(kw)
             if i >= 0:
-                print("   ", strip_html(r.text)[max(0, i - 120):i + 200].strip())
+                print("   ", body[max(0, i - 120):i + 220].strip())
                 break
-    return ok
+        else:
+            print("    (no error text found -- the form was probably rejected "
+                  "because the new password is too weak)")
+    return False
 
 
 def revoke_token(sess: PyPISession, token_id: str) -> bool:
@@ -304,6 +369,41 @@ def revoke_token(sess: PyPISession, token_id: str) -> bool:
     return r.status_code in (200, 302, 303)
 
 
+def probe_password(username: str, password: str) -> int:
+    """Report whether the password is still accepted, without needing a TOTP.
+
+    The account has 2FA on, so a full login is impossible without a code.
+    But the password step itself is enough to tell "still valid" from
+    "already rotated": PyPI redirects to /account/two-factor/ when the
+    username and password were accepted, and back to /account/login/ when
+    they were not.
+    """
+    s = requests.Session()
+    s.headers.update({"User-Agent": UA})
+    r = s.get(f"{BASE}/account/login/", timeout=30)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', r.text)
+    if not token:
+        print("could not read the login CSRF token (challenge page?)")
+        return 3
+    r = s.post(
+        f"{BASE}/account/login/",
+        data={"csrf_token": token.group(1), "username": username, "password": password},
+        headers={"Referer": f"{BASE}/account/login/"},
+        timeout=30,
+        allow_redirects=False,
+    )
+    loc = r.headers.get("Location") or ""
+    print(f"password step -> HTTP {r.status_code}, Location: {loc or '(none)'}")
+    if "/account/two-factor/" in loc:
+        print("RESULT: password STILL VALID (accepted; stopped at 2FA)")
+        return 0
+    if "/account/login/" in loc:
+        print("RESULT: password REJECTED (no longer valid)")
+        return 0
+    print("RESULT: unexpected response")
+    return 3
+
+
 # --------------------------------------------------------------------------- #
 def main() -> int:
     ap = argparse.ArgumentParser(description="Report and close out the PyPI account state.")
@@ -312,6 +412,8 @@ def main() -> int:
     ap.add_argument("--rotate-password", metavar="NEW", help="change the account password to NEW")
     ap.add_argument("--revoke-token", action="append", default=[], metavar="ID",
                     help="revoke an API token by id (repeatable)")
+    ap.add_argument("--probe-password", action="store_true",
+                    help="only check whether the password is still accepted (no TOTP needed)")
     args = ap.parse_args()
 
     username = os.environ.get("PYPI_USERNAME")
@@ -320,6 +422,9 @@ def main() -> int:
         print("ERROR: set PYPI_USERNAME and PYPI_PASSWORD in the environment first.",
               file=sys.stderr)
         return 2
+
+    if args.probe_password:
+        return probe_password(username, password)
 
     if args.totp:
         code = args.totp
