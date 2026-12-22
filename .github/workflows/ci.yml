@@ -11,7 +11,10 @@ permissions:
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # Pinned to 24.04 rather than ubuntu-latest: setup-python has no CPython
+    # 3.9 build for Ubuntu 26.04 (the current ubuntu-latest), so the oldest
+    # supported version would fail to set up. 24.04 carries 3.9 through 3.13.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
