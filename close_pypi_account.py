@@ -44,6 +44,8 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
+import string
 import struct
 import sys
 import time
@@ -179,6 +181,37 @@ class PyPISession:
 
     def get(self, path: str) -> requests.Response:
         return self.s.get(f"{BASE}{path}", timeout=30)
+
+
+# --------------------------------------------------------------------------- #
+# Password generation
+# --------------------------------------------------------------------------- #
+def generate_password(length: int = 24) -> str:
+    """Build a strong random password locally.
+
+    The point of generating it here, rather than accepting one on the command
+    line, is that a command line lands in the shell history, in the process
+    table, and in any transcript of the session.  The leaked password became a
+    problem precisely because it was pasted into a chat; the replacement must
+    not travel the same road.
+
+    PyPI scores passwords with zxcvbn and rejects anything below strength 2,
+    so the alphabet mixes cases, digits and symbols, and the result is
+    checked to contain at least one of each.
+    """
+    lower = string.ascii_lowercase
+    upper = string.ascii_uppercase
+    digits = string.digits
+    symbols = "!@#%^*_-+="
+    alphabet = lower + upper + digits + symbols
+
+    while True:
+        pw = "".join(secrets.choice(alphabet) for _ in range(length))
+        if (any(c in lower for c in pw)
+                and any(c in upper for c in pw)
+                and any(c in digits for c in pw)
+                and any(c in symbols for c in pw)):
+            return pw
 
 
 # --------------------------------------------------------------------------- #
@@ -410,6 +443,11 @@ def main() -> int:
     ap.add_argument("--totp", help="6-digit two-factor code")
     ap.add_argument("--totp-secret", help="base32 authenticator secret (codes are derived locally)")
     ap.add_argument("--rotate-password", metavar="NEW", help="change the account password to NEW")
+    ap.add_argument("--generate-password", action="store_true",
+                    help="generate a strong password locally, rotate to it, and write it "
+                         "to --new-password-file (never touches the command line)")
+    ap.add_argument("--new-password-file", default=".pypi_pw.new",
+                    help="where --generate-password stores the new password (default: .pypi_pw.new)")
     ap.add_argument("--revoke-token", action="append", default=[], metavar="ID",
                     help="revoke an API token by id (repeatable)")
     ap.add_argument("--probe-password", action="store_true",
@@ -448,10 +486,31 @@ def main() -> int:
     report_publishers(sess)
     report_tokens(sess)
 
-    if args.rotate_password:
+    new_password = args.rotate_password
+    if args.generate_password:
+        if new_password:
+            print("ERROR: --generate-password and --rotate-password are mutually exclusive.",
+                  file=sys.stderr)
+            return 2
+        new_password = generate_password()
+
+    if new_password:
         print("\n=== rotating the password ===")
-        if rotate_password(sess, args.rotate_password):
-            print("  done -- update your own stored copy of the password.")
+        if rotate_password(sess, new_password):
+            if args.generate_password:
+                # Write the fresh password to a file the user can read, so it
+                # never has to appear in a chat window, a log or a command line.
+                target = os.path.abspath(args.new_password_file)
+                with open(target, "w", encoding="utf-8") as fh:
+                    fh.write(new_password)
+                try:
+                    os.chmod(target, 0o600)
+                except OSError:
+                    pass
+                print(f"   new password written to: {target}")
+                print("   (not printed here on purpose -- read it from that file)")
+            else:
+                print("  done -- update your own stored copy of the password.")
         else:
             print("  the password was NOT changed; check the message above.")
             return 4

@@ -8,8 +8,23 @@ build/
 # Local release helpers that may embed credentials
 *.local.py
 
+# Credentials and scratch state.  This repository is public, so anything
+# that carries a token or a password must never be committable by accident
+# (a bare `git add .` would happily pick these up).
+.gh_token_tmp
+.pypi_pw
+.pypi_pw.new
+pypi_state.json
+pypi_now.json
+gh_rel.json
+gh_runs.json
+gh_repo.json
+run_probe.py
+
 # Demo output
 demo-output/
 
 # Clean venv used by verify_published.py
 .vfy/
+.vfy2/
+.vfy3/
