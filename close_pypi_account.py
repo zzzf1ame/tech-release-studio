@@ -149,29 +149,44 @@ class PyPISession:
             timeout=30,
             allow_redirects=False,
         )
-        if r.status_code in (302, 303) and "/account/two-factor/" in (r.headers.get("Location") or ""):
+        location = r.headers.get("Location") or ""
+        if r.status_code in (302, 303) and "/account/two-factor/" in location:
             pass  # expected: 2FA is on
-        elif "/account/two-factor/" not in (r.headers.get("Location") or ""):
-            if "/account/login/" in (r.headers.get("Location") or ""):
+        elif "/account/two-factor/" not in location:
+            if "/account/login/" in location:
                 return "login rejected -- wrong username or password"
             return f"unexpected response to the password step: {r.status_code}"
 
-        twofa_url = f"{BASE}/account/two-factor/"
+        # The two-factor URL carries a signed token in its query string, and
+        # that token is what ties the second step to the first one.  The
+        # server reads it out of the *query string* of the POST (warehouse's
+        # ``_get_two_factor_data`` calls ``token_service.loads(request.query_string)``),
+        # so both the GET and the POST have to keep the query string -- posting
+        # to the bare path loses the token and the code is silently ignored.
+        twofa_url = location if location.startswith("http") else f"{BASE}{location}"
+        if "?" not in twofa_url:
+            return "the two-factor redirect carried no token"
+
         r = self.s.get(twofa_url, timeout=30)
         token = csrf_of(r.text)
         if not token:
             return "could not read the CSRF token from the two-factor page"
 
+        # The field name is ``totp_value`` (warehouse's ``TOTPValueMixin``),
+        # not ``totp_code``.  A wrong field name binds nothing, the form
+        # re-renders with "This field is required", and the login silently
+        # fails without ever reaching the two-factor check.
         r = self.s.post(
             twofa_url,
-            data={"csrf_token": token, "totp_code": self.totp},
+            data={"csrf_token": token, "totp_value": self.totp, "method": "auth"},
             headers={"Referer": twofa_url},
             timeout=30,
             allow_redirects=False,
         )
-        if r.status_code in (302, 303) and "/account/two-factor/" in (r.headers.get("Location") or ""):
+        loc = r.headers.get("Location") or ""
+        if r.status_code in (302, 303) and "/account/two-factor/" in loc:
             return "the two-factor code was rejected (expired or wrong)"
-        if "/account/login/" in (r.headers.get("Location") or ""):
+        if "/account/login/" in loc:
             return "the two-factor step bounced back to the login page"
 
         r = self.s.get(f"{BASE}/manage/account/", timeout=30)
