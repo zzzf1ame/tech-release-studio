@@ -27,7 +27,11 @@ sys.path.insert(0, ".")
 import close_pypi_account as cpa
 
 STATE = {"login_hits": 0, "totp_field": None, "totp_query": None,
-         "change_params": None, "change_status": 303}
+         "change_params": None, "change_status": 303,
+         # the password the fake server currently accepts; a real change
+         # would flip this, and the rehearsal needs to be able to model
+         # both the success case and the "the change did not stick" case
+         "current_password": "old"}
 
 FORM = """<html><body>
 <form method="post" action="/account/two-factor/?TOKENVALUE" id="totp-auth-form">
@@ -80,7 +84,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/account/login/":
             STATE["login_hits"] += 1
-            if fields.get("username") == "zzzf1ame" and fields.get("password") == "old":
+            if (fields.get("username") == "zzzf1ame"
+                    and fields.get("password") == STATE["current_password"]):
                 self._send(303, b"", {"Location": "http://127.0.0.1:%d/account/two-factor/?SIG=abc123" % self.server.server_port})
             else:
                 self._send(303, b"", {"Location": "http://127.0.0.1:%d/account/login/" % self.server.server_port})
@@ -100,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, b'<p class="form-error">missing: ' + ",".join(missing).encode() + b'</p>')
             else:
                 STATE["change_status"] = 303
+                if STATE.get("change_takes_effect", True):
+                    STATE["current_password"] = fields.get("new_password", "")
                 self._send(303, b"", {"Location": "http://127.0.0.1:%d/manage/account/" % self.server.server_port})
         else:
             self._send(404)
@@ -131,6 +138,29 @@ def main() -> int:
     needed = {"password", "new_password", "password_confirm"}
     if not ok or not needed.issubset(set(STATE["change_params"] or [])):
         print("REHEARSAL FAILED: the change-password request shape is wrong")
+        return 1
+
+    # The rotation is only trustworthy if the verdict can actually be told
+    # apart afterwards.  probe_password_state has to say REJECTED for the
+    # old password and VALID for the new one once the change took effect.
+    old_state = cpa.probe_password_state("zzzf1ame", "old")
+    new_state = cpa.probe_password_state("zzzf1ame", "BrandNewPassw0rd!")
+    print("after a successful change -> old:", old_state, "| new:", new_state)
+    if old_state != "REJECTED" or new_state != "VALID":
+        print("REHEARSAL FAILED: the post-rotation verdict is not distinguishable")
+        return 1
+
+    # And the converse: when the change silently does not stick, the verdict
+    # must say so instead of pretending everything is fine -- that is what
+    # keeps the on-disk credential from being overwritten for nothing.
+    STATE["current_password"] = "old"          # pretend the change was a no-op
+    STATE["change_takes_effect"] = False
+    ok2 = cpa.rotate_password(sess, "BrandNewPassw0rd!")
+    stuck_old = cpa.probe_password_state("zzzf1ame", "old")
+    stuck_new = cpa.probe_password_state("zzzf1ame", "BrandNewPassw0rd!")
+    print("after a change that did not stick -> old:", stuck_old, "| new:", stuck_new)
+    if not ok2 or stuck_old != "VALID" or stuck_new != "REJECTED":
+        print("REHEARSAL FAILED: a failed rotation is not detectable")
         return 1
 
     print("REHEARSAL PASSED: both steps send the fields the server actually expects")
