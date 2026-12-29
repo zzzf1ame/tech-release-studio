@@ -417,14 +417,19 @@ def revoke_token(sess: PyPISession, token_id: str) -> bool:
     return r.status_code in (200, 302, 303)
 
 
-def probe_password(username: str, password: str) -> int:
-    """Report whether the password is still accepted, without needing a TOTP.
+def probe_password_state(username: str, password: str) -> str:
+    """Return "VALID", "REJECTED" or "UNKNOWN" for a password, without a TOTP.
 
-    The account has 2FA on, so a full login is impossible without a code.
-    But the password step itself is enough to tell "still valid" from
-    "already rotated": PyPI redirects to /account/two-factor/ when the
-    username and password were accepted, and back to /account/login/ when
-    they were not.
+    This is the machine-readable half of :func:`probe_password`.  The old
+    helper had one exit code for both "still valid" and "no longer valid",
+    so a caller could not actually *verify* that a rotation had taken
+    effect -- it could only be told that the probe ran.  The rotation
+    script needs the distinction: it has to know whether the old password
+    still works before it overwrites the on-disk copy of the credential.
+
+    "UNKNOWN" means the probe could not be carried out at all (challenge
+    page, no CSRF token, or an unexpected redirect) and must never be
+    treated as "rejected".
     """
     s = requests.Session()
     s.headers.update({"User-Agent": UA})
@@ -432,7 +437,7 @@ def probe_password(username: str, password: str) -> int:
     token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', r.text)
     if not token:
         print("could not read the login CSRF token (challenge page?)")
-        return 3
+        return "UNKNOWN"
     r = s.post(
         f"{BASE}/account/login/",
         data={"csrf_token": token.group(1), "username": username, "password": password},
@@ -444,12 +449,30 @@ def probe_password(username: str, password: str) -> int:
     print(f"password step -> HTTP {r.status_code}, Location: {loc or '(none)'}")
     if "/account/two-factor/" in loc:
         print("RESULT: password STILL VALID (accepted; stopped at 2FA)")
-        return 0
+        return "VALID"
     if "/account/login/" in loc:
         print("RESULT: password REJECTED (no longer valid)")
-        return 0
+        return "REJECTED"
     print("RESULT: unexpected response")
-    return 3
+    return "UNKNOWN"
+
+
+def probe_password(username: str, password: str) -> int:
+    """Report whether the password is still accepted, without needing a TOTP.
+
+    The account has 2FA on, so a full login is impossible without a code.
+    But the password step itself is enough to tell "still valid" from
+    "already rotated": PyPI redirects to /account/two-factor/ when the
+    username and password were accepted, and back to /account/login/ when
+    they were not.
+
+    Note that the exit code only says "the probe ran" -- it does not encode
+    the verdict.  Use :func:`probe_password_state` when the verdict matters.
+    """
+    state = probe_password_state(username, password)
+    if state == "UNKNOWN":
+        return 3
+    return 0
 
 
 # --------------------------------------------------------------------------- #

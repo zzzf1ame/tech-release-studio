@@ -51,6 +51,27 @@ def main() -> int:
         return 4
     print("  password changed")
 
+    # Verify before touching the credential file.  A 303 from the change
+    # form means the form was accepted, not that the password was actually
+    # replaced -- and the old password is the only copy of the account
+    # secret we have on disk.  If the rotation silently did not happen and
+    # we overwrite .pypi_pw now, the working password is gone for good.
+    print("\n=== verifying the rotation ===")
+    old_state = cpa.probe_password_state("zzzf1ame", old_password)
+    new_state = cpa.probe_password_state("zzzf1ame", new_password)
+
+    if old_state != "REJECTED" or new_state != "VALID":
+        print(
+            "\n  ROTATION NOT CONFIRMED -- .pypi_pw has been left untouched "
+            "so the old password is still on record.",
+            file=sys.stderr,
+        )
+        print(f"  old password state: {old_state} (expected REJECTED)", file=sys.stderr)
+        print(f"  new password state: {new_state} (expected VALID)", file=sys.stderr)
+        print("  If the old password is still VALID, the change did not take "
+              "effect: log in to PyPI and change it by hand.", file=sys.stderr)
+        return 5
+
     # The old password is now dead; replace it so a later probe reflects reality.
     with open(os.path.join(HERE, ".pypi_pw"), "w", encoding="utf-8") as fh:
         fh.write(new_password)
@@ -58,13 +79,8 @@ def main() -> int:
         os.chmod(os.path.join(HERE, ".pypi_pw"), 0o600)
     except OSError:
         pass
+    print("  old password rejected, new password accepted")
     print("  .pypi_pw now holds the new password")
-
-    print("\n=== verifying the old password is rejected ===")
-    rc = cpa.probe_password("zzzf1ame", old_password)
-    if rc != 0:
-        print("  probe could not run", file=sys.stderr)
-        return rc
     return 0
 
 
